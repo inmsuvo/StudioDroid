@@ -47,6 +47,7 @@ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhtt
 
 sora-editor-bom = { group = "io.github.Rosemoe.sora-editor", name = "bom", version.ref = "soraEditor" }
 sora-editor-core = { group = "io.github.Rosemoe.sora-editor", name = "editor" }
+sora-editor-java = { group = "io.github.Rosemoe.sora-editor", name = "language-java" }
 sora-editor-textmate = { group = "io.github.Rosemoe.sora-editor", name = "language-textmate" }
 
 [plugins]

@@ -3,18 +3,18 @@ package com.studiodroid.ide.data
 import android.content.Context
 import com.studiodroid.ide.data.local.StudioDatabase
 import com.studiodroid.ide.data.preferences.AppPreferences
+import com.studiodroid.ide.git.LocalGitManager
+import com.studiodroid.ide.github.GitHubApiClient
+import com.studiodroid.ide.github.GitHubAuthService
+import com.studiodroid.ide.github.TokenStore
 import com.studiodroid.ide.util.DefaultDispatcherProvider
 import com.studiodroid.ide.util.DispatcherProvider
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
-/**
- * Manual DI container owned by StudioDroidApp.
- * Keeps startup fast and avoids annotation-processor overhead while wiring all layers cleanly.
- */
 class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
 
     val dispatchers: DispatcherProvider = DefaultDispatcherProvider
 
@@ -27,8 +27,10 @@ class AppContainer(context: Context) {
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(45, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
@@ -38,5 +40,21 @@ class AppContainer(context: Context) {
 
     val database: StudioDatabase by lazy {
         StudioDatabase.create(appContext)
+    }
+
+    val tokenStore: TokenStore by lazy {
+        TokenStore(appContext)
+    }
+
+    val githubAuthService: GitHubAuthService by lazy {
+        GitHubAuthService(okHttpClient, json, dispatchers)
+    }
+
+    val githubApi: GitHubApiClient by lazy {
+        GitHubApiClient(okHttpClient, json, tokenStore, dispatchers)
+    }
+
+    val gitManager: LocalGitManager by lazy {
+        LocalGitManager(appContext, githubApi, json, dispatchers)
     }
 }

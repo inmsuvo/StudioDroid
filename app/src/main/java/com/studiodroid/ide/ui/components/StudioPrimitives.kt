@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -30,8 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -39,13 +45,13 @@ import androidx.compose.ui.unit.dp
  * Tonal surface container strictly adhering to StudioDroid UI rules:
  * - Zero cards, zero elevation, zero strokes.
  * - Outer margin is applied BEFORE clip/background.
- * - Uses MaterialTheme.shapes.large (80dp).
+ * - Generous default inner padding (horizontal = 24dp, vertical = 18dp) prevents text clipping on 80dp corners.
  */
 @Composable
 fun StudioTonalBox(
     modifier: Modifier = Modifier,
     outerMargin: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
-    innerPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    innerPadding: PaddingValues = PaddingValues(horizontal = 24.dp, vertical = 18.dp),
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     contentAlignment: Alignment = Alignment.CenterStart,
@@ -66,6 +72,69 @@ fun StudioTonalBox(
 }
 
 /**
+ * Tonal 80dp pill text input with zero borders/strokes and outer margin before clip/background.
+ */
+@Composable
+fun StudioTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    singleLine: Boolean = true,
+    outerMargin: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    textStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(outerMargin)
+            .clip(MaterialTheme.shapes.large)
+            .background(containerColor)
+            .defaultMinSize(minHeight = 46.dp)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+        }
+
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = textStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                textStyle = textStyle.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                visualTransformation = visualTransformation,
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
  * Tonal pill action button with outer margin placed before clip/background/clickable
  * so ripple press effects are never clipped by parent containers.
  */
@@ -77,7 +146,7 @@ fun StudioPillButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
-    outerMargin: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+    outerMargin: PaddingValues = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
 ) {
@@ -125,7 +194,7 @@ fun StudioPillButton(
 }
 
 /**
- * Tonal 80dp-rounded icon button with 44dp+ touch target and outer margin.
+ * Tonal 80dp-rounded icon button with 42dp touch target and outer margin.
  */
 @Composable
 fun StudioIconButton(
@@ -134,7 +203,7 @@ fun StudioIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    outerMargin: PaddingValues = PaddingValues(4.dp),
+    outerMargin: PaddingValues = PaddingValues(3.dp),
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
@@ -144,13 +213,13 @@ fun StudioIconButton(
             .clip(MaterialTheme.shapes.large)
             .background(containerColor)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .size(44.dp),
+            .size(40.dp),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (enabled) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (enabled) contentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
             modifier = Modifier.size(20.dp),
         )
     }
@@ -265,7 +334,7 @@ fun StudioListItemRow(
             .clip(MaterialTheme.shapes.large)
             .background(containerColor)
             .then(clickableMod)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingIcon != null) {
@@ -273,14 +342,14 @@ fun StudioListItemRow(
                 modifier = Modifier
                     .clip(MaterialTheme.shapes.large)
                     .background(iconContainerColor)
-                    .size(40.dp),
+                    .size(38.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))

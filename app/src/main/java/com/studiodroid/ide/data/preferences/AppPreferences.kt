@@ -34,6 +34,7 @@ data class UserSettings(
     val wordWrap: Boolean = false,
     val autosaveEnabled: Boolean = true,
     val activeProjectId: Long? = null,
+    val githubClientId: String = "",
 )
 
 class AppPreferences(private val context: Context) {
@@ -45,6 +46,7 @@ class AppPreferences(private val context: Context) {
         val WORD_WRAP = booleanPreferencesKey("word_wrap")
         val AUTOSAVE_ENABLED = booleanPreferencesKey("autosave_enabled")
         val ACTIVE_PROJECT_ID = longPreferencesKey("active_project_id")
+        val GITHUB_CLIENT_ID = stringPreferencesKey("github_client_id")
     }
 
     val settingsFlow: Flow<UserSettings> = context.studioDataStore.data
@@ -65,6 +67,7 @@ class AppPreferences(private val context: Context) {
                 wordWrap = prefs[Keys.WORD_WRAP] ?: false,
                 autosaveEnabled = prefs[Keys.AUTOSAVE_ENABLED] ?: true,
                 activeProjectId = prefs[Keys.ACTIVE_PROJECT_ID],
+                githubClientId = prefs[Keys.GITHUB_CLIENT_ID] ?: "",
             )
         }
 
@@ -96,5 +99,9 @@ class AppPreferences(private val context: Context) {
                 prefs[Keys.ACTIVE_PROJECT_ID] = projectId
             }
         }
+    }
+
+    suspend fun setGithubClientId(clientId: String) {
+        context.studioDataStore.edit { it[Keys.GITHUB_CLIENT_ID] = clientId.trim() }
     }
 }
