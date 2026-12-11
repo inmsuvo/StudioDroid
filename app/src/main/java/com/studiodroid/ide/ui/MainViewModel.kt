@@ -25,6 +25,7 @@ import com.studiodroid.ide.github.DeviceCodeState
 import com.studiodroid.ide.github.GitHubRepoDto
 import com.studiodroid.ide.github.GitHubUser
 import com.studiodroid.ide.github.WorkflowJobDto
+import com.studiodroid.ide.ui.navigation.WorkspaceToolTab
 import com.studiodroid.ide.util.AppFailure
 import com.studiodroid.ide.util.AppResult
 import kotlinx.coroutines.Job
@@ -61,6 +62,10 @@ data class IdeUiState(
     val fileTree: List<FileTreeNode> = emptyList(),
     val openTabs: List<OpenFileTab> = emptyList(),
     val activeTabPath: String? = null,
+    val cursorLine: Int = 1,
+    val cursorColumn: Int = 1,
+    val activeToolTab: WorkspaceToolTab = WorkspaceToolTab.PROBLEMS,
+    val isToolPanelExpanded: Boolean = false,
     val localChanges: List<LocalFileChange> = emptyList(),
     val selectedDiffPath: String? = null,
     val selectedDiffLines: List<DiffLine> = emptyList(),
@@ -114,6 +119,21 @@ class MainViewModel(
         _uiState.update { it.copy(pendingJumpLine = null) }
     }
 
+    fun updateCursorPosition(line: Int, column: Int) {
+        _uiState.update { it.copy(cursorLine = line.coerceAtLeast(1), cursorColumn = column.coerceAtLeast(1)) }
+    }
+
+    fun selectToolTab(tab: WorkspaceToolTab, expand: Boolean = true) {
+        _uiState.update { state ->
+            val shouldExpand = if (expand) true else state.isToolPanelExpanded
+            state.copy(activeToolTab = tab, isToolPanelExpanded = shouldExpand)
+        }
+    }
+
+    fun setToolPanelExpanded(expanded: Boolean) {
+        _uiState.update { it.copy(isToolPanelExpanded = expanded) }
+    }
+
     // --- Settings ---
 
     fun setThemeMode(mode: ThemeMode) {
@@ -150,9 +170,10 @@ class MainViewModel(
         viewModelScope.launch(container.dispatchers.io) {
             container.preferences.setGithubClientId(clientId)
         }
+        _uiState.update { it.copy(bannerMessage = "Saved GitHub OAuth Client ID.") }
     }
 
-    // --- GitHub Auth (Step 2) ---
+    // --- GitHub Auth ---
 
     fun refreshAuthSession() {
         viewModelScope.launch {
@@ -185,7 +206,9 @@ class MainViewModel(
 
     fun startDeviceFlow(clientId: String) {
         deviceFlowJob?.cancel()
-        saveGithubClientId(clientId)
+        viewModelScope.launch(container.dispatchers.io) {
+            container.preferences.setGithubClientId(clientId)
+        }
         deviceFlowJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -285,7 +308,7 @@ class MainViewModel(
         }
     }
 
-    // --- Projects (Step 3) ---
+    // --- Projects ---
 
     fun loadRemoteRepos() {
         viewModelScope.launch {
@@ -384,15 +407,7 @@ class MainViewModel(
             container.gitManager.deleteLocalProject(File(project.localPath))
             container.database.projectDao().delete(project)
             if (settings.value.activeProjectId == project.id) {
-                container.preferences.setActiveProjectId(null)
-                _uiState.update {
-                    it.copy(
-                        fileTree = emptyList(),
-                        openTabs = emptyList(),
-                        activeTabPath = null,
-                        localChanges = emptyList(),
-                    )
-                }
+                closeActiveProject()
             }
             _uiState.update { it.copy(bannerMessage = "Deleted local copy of ${project.name}.") }
         }
@@ -418,24 +433,57 @@ class MainViewModel(
                     fileTree = tree,
                     openTabs = emptyList(),
                     activeTabPath = null,
+                    cursorLine = 1,
+                    cursorColumn = 1,
                     localChanges = changes,
                     selectedDiffPath = null,
                     selectedDiffLines = emptyList(),
                     remoteMovedConflict = false,
+                    workflowRuns = emptyList(),
+                    selectedRunJobs = emptyList(),
+                    logLines = emptyList(),
                 )
             }
 
-            // Open MainActivity or first source file automatically like Android Studio
             val defaultFile = tree.firstOrNull { !it.isDirectory && (it.name == "MainActivity.kt" || it.name == "MainActivity.java") }
                 ?: tree.firstOrNull { !it.isDirectory && it.name == "build.gradle.kts" }
                 ?: tree.firstOrNull { !it.isDirectory }
             if (defaultFile != null) {
                 openFile(project, defaultFile.relativePath)
             }
+
+            // Refresh Git & Build status in background if signed in
+            if (_uiState.value.user != null) {
+                refreshGitPanel(project)
+                refreshWorkflowRuns(project)
+            }
         }
     }
 
-    // --- Editor & File Tree (Step 4) ---
+    fun closeActiveProject() {
+        autosaveJob?.cancel()
+        liveXmlDiagJob?.cancel()
+        diagnosticsObserverJob?.cancel()
+        viewModelScope.launch(container.dispatchers.io) {
+            container.preferences.setActiveProjectId(null)
+        }
+        _uiState.update {
+            it.copy(
+                fileTree = emptyList(),
+                openTabs = emptyList(),
+                activeTabPath = null,
+                cursorLine = 1,
+                cursorColumn = 1,
+                isToolPanelExpanded = false,
+                localChanges = emptyList(),
+                selectedDiffPath = null,
+                selectedDiffLines = emptyList(),
+                remoteMovedConflict = false,
+            )
+        }
+    }
+
+    // --- Editor & File Tree ---
 
     fun openFile(project: ProjectEntity, relativePath: String, jumpToLine: Int? = null) {
         viewModelScope.launch {
@@ -450,6 +498,8 @@ class MainViewModel(
                 it.copy(
                     openTabs = it.openTabs + newTab,
                     activeTabPath = relativePath,
+                    cursorLine = jumpToLine ?: 1,
+                    cursorColumn = 1,
                     pendingJumpLine = jumpToLine,
                 )
             }
@@ -460,7 +510,7 @@ class MainViewModel(
     }
 
     fun selectTab(relativePath: String) {
-        _uiState.update { it.copy(activeTabPath = relativePath) }
+        _uiState.update { it.copy(activeTabPath = relativePath, cursorLine = 1, cursorColumn = 1) }
     }
 
     fun closeTab(relativePath: String) {
@@ -546,7 +596,6 @@ class MainViewModel(
         val tab = _uiState.value.openTabs.firstOrNull { it.relativePath == relativePath } ?: return
         val dir = File(project.localPath)
         container.gitManager.writeFileText(dir, relativePath, tab.content)
-        // Clear stale build-log semantic errors for modified file
         container.database.diagnosticDao().clearForFileBySource(project.id, relativePath, "BUILD_LOG")
         val changes = container.gitManager.computeLocalChanges(dir)
         _uiState.update { state ->
@@ -582,6 +631,52 @@ class MainViewModel(
         }
     }
 
+    fun renameFileNode(project: ProjectEntity, relativePath: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            val dir = File(project.localPath)
+            if (container.gitManager.renameNode(dir, relativePath, trimmed)) {
+                val parentPrefix = relativePath.substringBeforeLast('/', "")
+                val newRelPath = if (parentPrefix.isEmpty()) trimmed else "$parentPrefix/$trimmed"
+                _uiState.update { state ->
+                    val updatedTabs = state.openTabs.map { tab ->
+                        if (tab.relativePath == relativePath) tab.copy(relativePath = newRelPath) else tab
+                    }
+                    val updatedActive = if (state.activeTabPath == relativePath) newRelPath else state.activeTabPath
+                    state.copy(
+                        openTabs = updatedTabs,
+                        activeTabPath = updatedActive,
+                        fileTree = container.gitManager.listFileTree(dir),
+                        localChanges = container.gitManager.computeLocalChanges(dir),
+                        bannerMessage = "Renamed to $trimmed",
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(bannerMessage = "Could not rename '$relativePath'.") }
+            }
+        }
+    }
+
+    fun duplicateFileNode(project: ProjectEntity, relativePath: String) {
+        viewModelScope.launch {
+            val dir = File(project.localPath)
+            val duplicatedPath = container.gitManager.duplicateNode(dir, relativePath)
+            if (duplicatedPath != null) {
+                _uiState.update {
+                    it.copy(
+                        fileTree = container.gitManager.listFileTree(dir),
+                        localChanges = container.gitManager.computeLocalChanges(dir),
+                        bannerMessage = "Duplicated to ${File(duplicatedPath).name}",
+                    )
+                }
+                openFile(project, duplicatedPath)
+            } else {
+                _uiState.update { it.copy(bannerMessage = "Only files can be duplicated.") }
+            }
+        }
+    }
+
     fun deleteFileNode(project: ProjectEntity, relativePath: String) {
         viewModelScope.launch {
             val dir = File(project.localPath)
@@ -596,7 +691,7 @@ class MainViewModel(
         }
     }
 
-    // --- Git (Step 5) ---
+    // --- Git ---
 
     fun refreshGitPanel(project: ProjectEntity) {
         viewModelScope.launch {
@@ -625,7 +720,6 @@ class MainViewModel(
 
     fun pushChanges(project: ProjectEntity, commitMessage: String, onSuccess: (() -> Unit)? = null) {
         viewModelScope.launch {
-            // Save any dirty tabs before pushing
             val dirtyTabs = _uiState.value.openTabs.filter { it.isDirty }
             for (tab in dirtyTabs) {
                 saveFile(project, tab.relativePath, showToast = false)
@@ -712,7 +806,7 @@ class MainViewModel(
         }
     }
 
-    // --- GitHub Actions Build (Step 6) ---
+    // --- GitHub Actions Build ---
 
     fun refreshWorkflowRuns(project: ProjectEntity) {
         viewModelScope.launch {
@@ -737,6 +831,8 @@ class MainViewModel(
                         it.copy(
                             isBusy = false,
                             busyMessage = null,
+                            activeToolTab = WorkspaceToolTab.BUILD,
+                            isToolPanelExpanded = true,
                             bannerMessage = "Build triggered on ${project.currentBranch}. Polling runs...",
                         )
                     }
@@ -772,6 +868,8 @@ class MainViewModel(
                             isBusy = false,
                             busyMessage = null,
                             logLines = parsed.lines,
+                            activeToolTab = WorkspaceToolTab.LOGS,
+                            isToolPanelExpanded = true,
                             bannerMessage = "Loaded ${parsed.lines.size} log lines (${parsed.diagnostics.size} diagnostics).",
                         )
                     }

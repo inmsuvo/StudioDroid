@@ -461,6 +461,22 @@ class LocalGitManager(
         File(projectDir, relativePath).deleteRecursively()
     }
 
+    suspend fun duplicateNode(projectDir: File, relativePath: String): String? =
+        withContext(dispatchers.io) {
+            val src = File(projectDir, relativePath)
+            if (!src.exists() || !src.isFile) return@withContext null
+            val baseName = src.nameWithoutExtension
+            val ext = src.extension.let { if (it.isNotEmpty()) ".$it" else "" }
+            var idx = 1
+            var dst = File(src.parentFile ?: projectDir, "${baseName}_copy$ext")
+            while (dst.exists()) {
+                idx++
+                dst = File(src.parentFile ?: projectDir, "${baseName}_copy$idx$ext")
+            }
+            src.copyTo(dst, overwrite = false)
+            dst.relativeTo(projectDir).invariantSeparatorsPath
+        }
+
     suspend fun renameNode(projectDir: File, relativePath: String, newName: String): Boolean =
         withContext(dispatchers.io) {
             val src = File(projectDir, relativePath)

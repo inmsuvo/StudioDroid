@@ -42,15 +42,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * Tonal surface container strictly adhering to StudioDroid UI rules:
- * - Zero cards, zero elevation, zero strokes.
- * - Outer margin is applied BEFORE clip/background.
- * - Generous default inner padding (horizontal = 24dp, vertical = 18dp) prevents text clipping on 80dp corners.
+ * Tonal container strictly for interactive banners, sheets, or dialogs.
+ * Enforces >= 24dp horizontal inset so 80dp corners never clip text.
  */
 @Composable
 fun StudioTonalBox(
     modifier: Modifier = Modifier,
-    outerMargin: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+    outerMargin: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
     innerPadding: PaddingValues = PaddingValues(horizontal = 24.dp, vertical = 18.dp),
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
@@ -72,7 +70,7 @@ fun StudioTonalBox(
 }
 
 /**
- * Tonal 80dp pill text input with zero borders/strokes and outer margin before clip/background.
+ * Tonal 80dp pill text input with zero borders/strokes and >= 24dp horizontal inset.
  */
 @Composable
 fun StudioTextField(
@@ -83,7 +81,7 @@ fun StudioTextField(
     leadingIcon: ImageVector? = null,
     singleLine: Boolean = true,
     outerMargin: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     textStyle: TextStyle = MaterialTheme.typography.bodyMedium,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
@@ -96,7 +94,7 @@ fun StudioTextField(
             .clip(MaterialTheme.shapes.large)
             .background(containerColor)
             .defaultMinSize(minHeight = 46.dp)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 24.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingIcon != null) {
@@ -135,8 +133,7 @@ fun StudioTextField(
 }
 
 /**
- * Tonal pill action button with outer margin placed before clip/background/clickable
- * so ripple press effects are never clipped by parent containers.
+ * Tonal pill action button with outer margin placed before clip/background/clickable.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -170,7 +167,7 @@ fun StudioPillButton(
             .background(animatedBg)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .defaultMinSize(minHeight = 44.dp)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 24.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -194,7 +191,7 @@ fun StudioPillButton(
 }
 
 /**
- * Tonal 80dp-rounded icon button with 42dp touch target and outer margin.
+ * Tonal 80dp-rounded icon button with outer margin before clip/background/clickable.
  */
 @Composable
 fun StudioIconButton(
@@ -263,7 +260,7 @@ fun StudioChoiceChip(
             .clip(MaterialTheme.shapes.large)
             .background(bg)
             .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -293,7 +290,7 @@ fun StudioChoiceChip(
 fun StudioSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
-    outerMargin: PaddingValues = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
+    outerMargin: PaddingValues = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp),
 ) {
     Text(
         text = title,
@@ -306,7 +303,8 @@ fun StudioSectionHeader(
 }
 
 /**
- * Reusable interactive tonal list item with outer margin placed before clip/background/clickable.
+ * Plain list/settings row with NO background box by default (tonal fill only when selected).
+ * Separated purely by outer margin placed before clip/clickable.
  */
 @Composable
 fun StudioListItemRow(
@@ -314,10 +312,9 @@ fun StudioListItemRow(
     subtitle: String? = null,
     leadingIcon: ImageVector? = null,
     onClick: (() -> Unit)? = null,
+    selected: Boolean = false,
     modifier: Modifier = Modifier,
     outerMargin: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
-    iconContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
     iconTint: Color = MaterialTheme.colorScheme.primary,
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
@@ -326,40 +323,37 @@ fun StudioListItemRow(
     } else {
         Modifier
     }
+    val rowBg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(outerMargin)
             .clip(MaterialTheme.shapes.large)
-            .background(containerColor)
+            .background(rowBg)
             .then(clickableMod)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingIcon != null) {
-            Box(
-                modifier = Modifier
-                    .clip(MaterialTheme.shapes.large)
-                    .background(iconContainerColor)
-                    .size(38.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(modifier = Modifier.width(14.dp))
         }
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -367,7 +361,11 @@ fun StudioListItemRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -382,7 +380,7 @@ fun StudioListItemRow(
 }
 
 /**
- * Interactive settings toggle row using tonal surface separation and zero borders.
+ * Plain settings toggle row (no background box; tonal fill only on the Switch control).
  */
 @Composable
 fun StudioToggleRow(

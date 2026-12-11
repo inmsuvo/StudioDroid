@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.rosemoe.sora.event.ContentChangeEvent
+import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.lang.EmptyLanguage
 import io.github.rosemoe.sora.langs.java.JavaLanguage
 import io.github.rosemoe.sora.widget.CodeEditor
@@ -21,8 +22,8 @@ private class EditorHostTag(
 )
 
 /**
- * Full-featured, focusable Sora Editor Composable synchronized with Material 3 tonal colors.
- * Runs edge-to-edge without rounded-corner clipping and enables native View fading edges.
+ * Full-bleed, focusable Sora Editor Composable synchronized with Material 3 tonal colors.
+ * Reports cursor line/column via SelectionChangeEvent and enables native View fading edges.
  */
 @Composable
 fun SoraEditorView(
@@ -32,11 +33,13 @@ fun SoraEditorView(
     wordWrap: Boolean,
     isDarkTheme: Boolean,
     onTextChanged: (String) -> Unit,
+    onCursorChanged: (line: Int, column: Int) -> Unit,
     onEditorReady: (CodeEditor) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val latestOnTextChanged by rememberUpdatedState(onTextChanged)
+    val latestOnCursorChanged by rememberUpdatedState(onCursorChanged)
     val latestOnEditorReady by rememberUpdatedState(onEditorReady)
 
     AndroidView(
@@ -69,6 +72,9 @@ fun SoraEditorView(
                         latestOnTextChanged(text.toString())
                     }
                 }
+                subscribeEvent(SelectionChangeEvent::class.java) { event, _ ->
+                    latestOnCursorChanged(event.left.line + 1, event.left.column + 1)
+                }
                 latestOnEditorReady(this)
             }
         },
@@ -86,6 +92,7 @@ fun SoraEditorView(
                 editor.applyLanguageForPath(filePath)
                 editor.setText(initialText)
                 updatedTag.suppressChangeEvent = false
+                latestOnCursorChanged(1, 1)
             }
             latestOnEditorReady(editor)
         },
