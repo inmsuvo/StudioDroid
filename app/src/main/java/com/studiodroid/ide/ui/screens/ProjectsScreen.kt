@@ -314,7 +314,7 @@ private fun NewProjectDialog(
 ) {
     var repoName by rememberSaveable { mutableStateOf("MyAndroidApp") }
     var packageName by rememberSaveable { mutableStateOf("com.example.myandroidapp") }
-    var selectedTemplate by rememberSaveable { mutableStateOf(ProjectTemplate.EMPTY_COMPOSE) }
+    var selectedTemplate by rememberSaveable { mutableStateOf(ProjectTemplate.COMPOSE) }
     var isPrivate by rememberSaveable { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -351,7 +351,7 @@ private fun NewProjectDialog(
                 ) {
                     ProjectTemplate.entries.forEach { tpl ->
                         StudioChoiceChip(
-                            label = if (tpl == ProjectTemplate.EMPTY_COMPOSE) "Compose" else "Views (Java)",
+                            label = if (tpl == ProjectTemplate.COMPOSE) "Compose" else "Views (Java)",
                             selected = selectedTemplate == tpl,
                             onClick = { selectedTemplate = tpl },
                             modifier = Modifier.weight(1f),
@@ -444,7 +444,7 @@ private fun CloneRepoDialog(
                             StudioListItemRow(
                                 title = repo.name,
                                 subtitle = "${repo.fullName} • ${repo.defaultBranch}",
-                                leadingIcon = if (repo.isPrivate) Icons.Rounded.Lock else Icons.Rounded.Folder,
+                                leadingIcon = if (repo.private) Icons.Rounded.Lock else Icons.Rounded.Folder,
                                 onClick = { onSelectRepo(repo) },
                                 outerMargin = PaddingValues(vertical = 3.dp),
                             )
