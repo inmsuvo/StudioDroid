@@ -40,12 +40,19 @@ import kotlinx.coroutines.launch
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.File
 import java.io.StringReader
+import java.util.concurrent.ConcurrentHashMap
 
 @Immutable
 data class OpenFileTab(
     val relativePath: String,
     val content: String,
     val isDirty: Boolean = false,
+)
+
+@Immutable
+data class CursorPosition(
+    val line: Int = 1,
+    val column: Int = 1,
 )
 
 @Immutable
@@ -62,8 +69,6 @@ data class IdeUiState(
     val fileTree: List<FileTreeNode> = emptyList(),
     val openTabs: List<OpenFileTab> = emptyList(),
     val activeTabPath: String? = null,
-    val cursorLine: Int = 1,
-    val cursorColumn: Int = 1,
     val activeToolTab: WorkspaceToolTab = WorkspaceToolTab.PROBLEMS,
     val isToolPanelExpanded: Boolean = false,
     val localChanges: List<LocalFileChange> = emptyList(),
@@ -87,10 +92,17 @@ class MainViewModel(
     private val _uiState = MutableStateFlow(IdeUiState())
     val uiState: StateFlow<IdeUiState> = _uiState.asStateFlow()
 
+    // Isolated flow so cursor moves / text selection never recompose the editor or workspace tree
+    private val _cursorPosition = MutableStateFlow(CursorPosition())
+    val cursorPosition: StateFlow<CursorPosition> = _cursorPosition.asStateFlow()
+
+    // Live text buffers kept off Compose state to avoid full-screen recomposition on every keystroke
+    private val draftBuffers = ConcurrentHashMap<String, String>()
+
     val settings: StateFlow<UserSettings> = container.preferences.settingsFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000L),
+            started = SharingStarted.Eagerly,
             initialValue = UserSettings(),
         )
 
@@ -98,7 +110,7 @@ class MainViewModel(
         .observeAll()
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000L),
+            started = SharingStarted.Eagerly,
             initialValue = emptyList(),
         )
 
@@ -120,7 +132,12 @@ class MainViewModel(
     }
 
     fun updateCursorPosition(line: Int, column: Int) {
-        _uiState.update { it.copy(cursorLine = line.coerceAtLeast(1), cursorColumn = column.coerceAtLeast(1)) }
+        val safeLine = line.coerceAtLeast(1)
+        val safeCol = column.coerceAtLeast(1)
+        val current = _cursorPosition.value
+        if (current.line != safeLine || current.column != safeCol) {
+            _cursorPosition.value = CursorPosition(safeLine, safeCol)
+        }
     }
 
     fun selectToolTab(tab: WorkspaceToolTab, expand: Boolean = true) {
@@ -415,6 +432,8 @@ class MainViewModel(
 
     fun openProject(project: ProjectEntity) {
         viewModelScope.launch {
+            draftBuffers.clear()
+            _cursorPosition.value = CursorPosition(1, 1)
             container.preferences.setActiveProjectId(project.id)
             container.database.projectDao().update(project.copy(lastOpenedAt = System.currentTimeMillis()))
             val dir = File(project.localPath)
@@ -433,8 +452,6 @@ class MainViewModel(
                     fileTree = tree,
                     openTabs = emptyList(),
                     activeTabPath = null,
-                    cursorLine = 1,
-                    cursorColumn = 1,
                     localChanges = changes,
                     selectedDiffPath = null,
                     selectedDiffLines = emptyList(),
@@ -452,7 +469,6 @@ class MainViewModel(
                 openFile(project, defaultFile.relativePath)
             }
 
-            // Refresh Git & Build status in background if signed in
             if (_uiState.value.user != null) {
                 refreshGitPanel(project)
                 refreshWorkflowRuns(project)
@@ -464,6 +480,8 @@ class MainViewModel(
         autosaveJob?.cancel()
         liveXmlDiagJob?.cancel()
         diagnosticsObserverJob?.cancel()
+        draftBuffers.clear()
+        _cursorPosition.value = CursorPosition(1, 1)
         viewModelScope.launch(container.dispatchers.io) {
             container.preferences.setActiveProjectId(null)
         }
@@ -472,8 +490,6 @@ class MainViewModel(
                 fileTree = emptyList(),
                 openTabs = emptyList(),
                 activeTabPath = null,
-                cursorLine = 1,
-                cursorColumn = 1,
                 isToolPanelExpanded = false,
                 localChanges = emptyList(),
                 selectedDiffPath = null,
@@ -489,17 +505,26 @@ class MainViewModel(
         viewModelScope.launch {
             val existing = _uiState.value.openTabs.firstOrNull { it.relativePath == relativePath }
             if (existing != null) {
-                _uiState.update { it.copy(activeTabPath = relativePath, pendingJumpLine = jumpToLine) }
+                val latestText = draftBuffers[relativePath] ?: existing.content
+                _uiState.update { state ->
+                    state.copy(
+                        openTabs = state.openTabs.map {
+                            if (it.relativePath == relativePath) it.copy(content = latestText) else it
+                        },
+                        activeTabPath = relativePath,
+                        pendingJumpLine = jumpToLine,
+                    )
+                }
                 return@launch
             }
             val text = container.gitManager.readFileText(File(project.localPath), relativePath)
+            draftBuffers[relativePath] = text
             val newTab = OpenFileTab(relativePath = relativePath, content = text, isDirty = false)
+            _cursorPosition.value = CursorPosition(jumpToLine ?: 1, 1)
             _uiState.update {
                 it.copy(
                     openTabs = it.openTabs + newTab,
                     activeTabPath = relativePath,
-                    cursorLine = jumpToLine ?: 1,
-                    cursorColumn = 1,
                     pendingJumpLine = jumpToLine,
                 )
             }
@@ -510,10 +535,22 @@ class MainViewModel(
     }
 
     fun selectTab(relativePath: String) {
-        _uiState.update { it.copy(activeTabPath = relativePath, cursorLine = 1, cursorColumn = 1) }
+        val latestText = draftBuffers[relativePath]
+        _cursorPosition.value = CursorPosition(1, 1)
+        _uiState.update { state ->
+            val syncedTabs = if (latestText != null) {
+                state.openTabs.map {
+                    if (it.relativePath == relativePath) it.copy(content = latestText) else it
+                }
+            } else {
+                state.openTabs
+            }
+            state.copy(openTabs = syncedTabs, activeTabPath = relativePath)
+        }
     }
 
     fun closeTab(relativePath: String) {
+        draftBuffers.remove(relativePath)
         _uiState.update { state ->
             val remaining = state.openTabs.filterNot { it.relativePath == relativePath }
             val nextActive = if (state.activeTabPath == relativePath) {
@@ -526,29 +563,32 @@ class MainViewModel(
     }
 
     fun onEditorTextChanged(project: ProjectEntity?, relativePath: String, newText: String) {
-        _uiState.update { state ->
-            val updatedTabs = state.openTabs.map { tab ->
-                if (tab.relativePath == relativePath && tab.content != newText) {
-                    tab.copy(content = newText, isDirty = true)
-                } else {
-                    tab
-                }
+        draftBuffers[relativePath] = newText
+
+        // Only emit Compose state update when dirty flag flips false -> true (zero lag while typing)
+        val currentTab = _uiState.value.openTabs.firstOrNull { it.relativePath == relativePath }
+        if (currentTab != null && !currentTab.isDirty) {
+            _uiState.update { state ->
+                state.copy(
+                    openTabs = state.openTabs.map { tab ->
+                        if (tab.relativePath == relativePath) tab.copy(isDirty = true) else tab
+                    },
+                )
             }
-            state.copy(openTabs = updatedTabs)
         }
 
         if (project != null) {
             if (settings.value.autosaveEnabled) {
                 autosaveJob?.cancel()
                 autosaveJob = viewModelScope.launch {
-                    delay(800L)
+                    delay(900L)
                     saveFile(project, relativePath, showToast = false)
                 }
             }
             if (relativePath.endsWith(".xml", ignoreCase = true)) {
                 liveXmlDiagJob?.cancel()
                 liveXmlDiagJob = viewModelScope.launch(container.dispatchers.default) {
-                    delay(350L)
+                    delay(400L)
                     analyzeXmlSyntax(project.id, relativePath, newText)
                 }
             }
@@ -594,14 +634,15 @@ class MainViewModel(
 
     private suspend fun saveFile(project: ProjectEntity, relativePath: String, showToast: Boolean) {
         val tab = _uiState.value.openTabs.firstOrNull { it.relativePath == relativePath } ?: return
+        val contentToWrite = draftBuffers[relativePath] ?: tab.content
         val dir = File(project.localPath)
-        container.gitManager.writeFileText(dir, relativePath, tab.content)
+        container.gitManager.writeFileText(dir, relativePath, contentToWrite)
         container.database.diagnosticDao().clearForFileBySource(project.id, relativePath, "BUILD_LOG")
         val changes = container.gitManager.computeLocalChanges(dir)
         _uiState.update { state ->
             state.copy(
                 openTabs = state.openTabs.map {
-                    if (it.relativePath == relativePath) it.copy(isDirty = false) else it
+                    if (it.relativePath == relativePath) it.copy(content = contentToWrite, isDirty = false) else it
                 },
                 localChanges = changes,
                 bannerMessage = if (showToast) "Saved ${File(relativePath).name}" else state.bannerMessage,
@@ -618,7 +659,7 @@ class MainViewModel(
                 _uiState.update { it.copy(fileTree = tree, localChanges = changes) }
                 openFile(project, relativePath.trimStart('/'))
             } else {
-                _uiState.update { it.copy(bannerMessage = "File already exists or invalid path.") }
+                _uiState.update { it.copy(bannerMessage = "File already exists or invalid name.") }
             }
         }
     }
@@ -639,6 +680,7 @@ class MainViewModel(
             if (container.gitManager.renameNode(dir, relativePath, trimmed)) {
                 val parentPrefix = relativePath.substringBeforeLast('/', "")
                 val newRelPath = if (parentPrefix.isEmpty()) trimmed else "$parentPrefix/$trimmed"
+                draftBuffers.remove(relativePath)?.let { draftBuffers[newRelPath] = it }
                 _uiState.update { state ->
                     val updatedTabs = state.openTabs.map { tab ->
                         if (tab.relativePath == relativePath) tab.copy(relativePath = newRelPath) else tab
@@ -686,6 +728,7 @@ class MainViewModel(
                 it.copy(
                     fileTree = container.gitManager.listFileTree(dir),
                     localChanges = container.gitManager.computeLocalChanges(dir),
+                    bannerMessage = "Deleted ${File(relativePath).name}",
                 )
             }
         }

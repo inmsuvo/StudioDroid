@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -32,7 +33,6 @@ import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileCopy
 import androidx.compose.material.icons.rounded.Folder
@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +74,7 @@ private enum class NodeDialogMode {
     NEW_FILE,
     NEW_FOLDER,
     RENAME,
+    CONFIRM_DELETE,
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -90,35 +92,33 @@ fun WorkspaceFileTreeDrawer(
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
-    val expandedFolders = remember(project?.id) {
-        mutableStateMapOf<String, Boolean>().apply {
-            put("app", true)
-            put("app/src", true)
-            put("app/src/main", true)
-            put("app/src/main/java", true)
-        }
-    }
+    // All folders start collapsed for fast rendering and clean navigation
+    val expandedFolders = remember(project?.id) { mutableStateMapOf<String, Boolean>() }
 
     var dialogMode by rememberSaveable { mutableStateOf(NodeDialogMode.NONE) }
+    var dialogParentDir by rememberSaveable { mutableStateOf("") }
     var dialogTargetPath by rememberSaveable { mutableStateOf("") }
     var dialogInput by rememberSaveable { mutableStateOf("") }
 
-    val visibleNodes = remember(nodes, expandedFolders.toMap()) {
-        nodes.filter { node ->
-            val segments = node.relativePath.split('/')
-            if (segments.size <= 1) {
-                true
-            } else {
-                var allParentsExpanded = true
-                var prefix = ""
-                for (i in 0 until segments.size - 1) {
-                    prefix = if (prefix.isEmpty()) segments[i] else "$prefix/${segments[i]}"
-                    if (expandedFolders[prefix] != true) {
-                        allParentsExpanded = false
-                        break
+    val visibleNodes by remember(nodes) {
+        derivedStateOf {
+            nodes.filter { node ->
+                val lastSlash = node.relativePath.lastIndexOf('/')
+                if (lastSlash < 0) {
+                    true
+                } else {
+                    var allExpanded = true
+                    var idx = node.relativePath.indexOf('/')
+                    while (idx >= 0) {
+                        val ancestor = node.relativePath.substring(0, idx)
+                        if (expandedFolders[ancestor] != true) {
+                            allExpanded = false
+                            break
+                        }
+                        idx = node.relativePath.indexOf('/', idx + 1)
                     }
+                    allExpanded
                 }
-                allParentsExpanded
             }
         }
     }
@@ -149,7 +149,7 @@ fun WorkspaceFileTreeDrawer(
                 )
                 if (project != null) {
                     Text(
-                        text = "${project.owner}/${project.repoName}",
+                        text = "Long-press any item for actions",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -160,21 +160,23 @@ fun WorkspaceFileTreeDrawer(
             Row {
                 StudioIconButton(
                     icon = Icons.Rounded.NoteAdd,
-                    contentDescription = "New File",
+                    contentDescription = "New File in root",
                     enabled = project != null,
                     onClick = {
+                        dialogParentDir = ""
                         dialogTargetPath = ""
-                        dialogInput = "app/src/main/java/NewFile.kt"
+                        dialogInput = ""
                         dialogMode = NodeDialogMode.NEW_FILE
                     },
                 )
                 StudioIconButton(
                     icon = Icons.Rounded.CreateNewFolder,
-                    contentDescription = "New Folder",
+                    contentDescription = "New Folder in root",
                     enabled = project != null,
                     onClick = {
+                        dialogParentDir = ""
                         dialogTargetPath = ""
-                        dialogInput = "app/src/main/res/drawable"
+                        dialogInput = ""
                         dialogMode = NodeDialogMode.NEW_FOLDER
                     },
                 )
@@ -226,14 +228,14 @@ fun WorkspaceFileTreeDrawer(
                                 .padding(
                                     start = (12 + node.depth * 14).dp,
                                     end = 12.dp,
-                                    top = 8.dp,
-                                    bottom = 8.dp,
+                                    top = 9.dp,
+                                    bottom = 9.dp,
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (node.isDirectory) {
                                 Icon(
-                                    imageVector = if (isExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                                    imageVector = if (isExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp),
@@ -277,15 +279,15 @@ fun WorkspaceFileTreeDrawer(
                             } else {
                                 node.relativePath.substringBeforeLast('/', "")
                             }
-                            val prefix = if (baseDir.isBlank()) "" else "$baseDir/"
 
                             DropdownMenuItem(
                                 text = { Text("New File") },
                                 leadingIcon = { Icon(Icons.Rounded.NoteAdd, contentDescription = null) },
                                 onClick = {
                                     showContextMenu = false
-                                    dialogTargetPath = baseDir
-                                    dialogInput = "${prefix}NewFile.kt"
+                                    dialogParentDir = baseDir
+                                    dialogTargetPath = node.relativePath
+                                    dialogInput = ""
                                     dialogMode = NodeDialogMode.NEW_FILE
                                 },
                             )
@@ -294,8 +296,9 @@ fun WorkspaceFileTreeDrawer(
                                 leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
                                 onClick = {
                                     showContextMenu = false
-                                    dialogTargetPath = baseDir
-                                    dialogInput = "${prefix}new_folder"
+                                    dialogParentDir = baseDir
+                                    dialogTargetPath = node.relativePath
+                                    dialogInput = ""
                                     dialogMode = NodeDialogMode.NEW_FOLDER
                                 },
                             )
@@ -339,7 +342,8 @@ fun WorkspaceFileTreeDrawer(
                                 },
                                 onClick = {
                                     showContextMenu = false
-                                    onDeleteNode(node.relativePath)
+                                    dialogTargetPath = node.relativePath
+                                    dialogMode = NodeDialogMode.CONFIRM_DELETE
                                 },
                             )
                         }
@@ -349,17 +353,73 @@ fun WorkspaceFileTreeDrawer(
         }
     }
 
-    if (dialogMode != NodeDialogMode.NONE) {
+    if (dialogMode == NodeDialogMode.CONFIRM_DELETE) {
+        Dialog(onDismissRequest = { dialogMode = NodeDialogMode.NONE }) {
+            StudioTonalBox(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                innerPadding = PaddingValues(horizontal = 24.dp, vertical = 22.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Delete '${dialogTargetPath.substringAfterLast('/')}'?",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "This removes $dialogTargetPath from your local project copy.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StudioPillButton(
+                            text = "Cancel",
+                            onClick = { dialogMode = NodeDialogMode.NONE },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                            outerMargin = PaddingValues(0.dp),
+                        )
+                        StudioPillButton(
+                            text = "Delete",
+                            onClick = {
+                                onDeleteNode(dialogTargetPath)
+                                dialogMode = NodeDialogMode.NONE
+                            },
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                            outerMargin = PaddingValues(0.dp),
+                        )
+                    }
+                }
+            }
+        }
+    } else if (dialogMode != NodeDialogMode.NONE) {
         val title = when (dialogMode) {
-            NodeDialogMode.NEW_FILE -> "Create New File"
-            NodeDialogMode.NEW_FOLDER -> "Create New Folder"
-            NodeDialogMode.RENAME -> "Rename '${dialogTargetPath.substringAfterLast('/')}'"
-            NodeDialogMode.NONE -> ""
-        }
-        val confirmText = when (dialogMode) {
+            NodeDialogMode.NEW_FILE -> "New File"
+            NodeDialogMode.NEW_FOLDER -> "New Folder"
             NodeDialogMode.RENAME -> "Rename"
-            else -> "Create"
+            else -> ""
         }
+        val locationLabel = when (dialogMode) {
+            NodeDialogMode.NEW_FILE, NodeDialogMode.NEW_FOLDER ->
+                "Inside: ${dialogParentDir.ifBlank { "Project root" }}"
+            NodeDialogMode.RENAME -> "Renaming: ${dialogTargetPath.substringAfterLast('/')}"
+            else -> ""
+        }
+        val placeholder = when (dialogMode) {
+            NodeDialogMode.NEW_FILE -> "File name (e.g. Utils.kt)"
+            NodeDialogMode.NEW_FOLDER -> "Folder name (e.g. model)"
+            NodeDialogMode.RENAME -> "New name"
+            else -> ""
+        }
+        val confirmText = if (dialogMode == NodeDialogMode.RENAME) "Rename" else "Create"
 
         Dialog(onDismissRequest = { dialogMode = NodeDialogMode.NONE }) {
             StudioTonalBox(
@@ -373,11 +433,19 @@ fun WorkspaceFileTreeDrawer(
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = locationLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
                     StudioTextField(
                         value = dialogInput,
                         onValueChange = { dialogInput = it },
-                        placeholder = if (dialogMode == NodeDialogMode.RENAME) "New name" else "Relative path",
+                        placeholder = placeholder,
                         outerMargin = PaddingValues(vertical = 4.dp),
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -395,13 +463,21 @@ fun WorkspaceFileTreeDrawer(
                         )
                         StudioPillButton(
                             text = confirmText,
-                            enabled = dialogInput.isNotBlank(),
+                            enabled = dialogInput.trim().isNotBlank(),
                             onClick = {
+                                val cleanName = dialogInput.trim().trimStart('/')
+                                val fullRelPath = if (dialogParentDir.isBlank()) cleanName else "$dialogParentDir/$cleanName"
                                 when (dialogMode) {
-                                    NodeDialogMode.NEW_FILE -> onCreateFile(dialogInput.trim())
-                                    NodeDialogMode.NEW_FOLDER -> onCreateFolder(dialogInput.trim())
-                                    NodeDialogMode.RENAME -> onRenameNode(dialogTargetPath, dialogInput.trim())
-                                    NodeDialogMode.NONE -> Unit
+                                    NodeDialogMode.NEW_FILE -> {
+                                        if (dialogParentDir.isNotBlank()) expandedFolders[dialogParentDir] = true
+                                        onCreateFile(fullRelPath)
+                                    }
+                                    NodeDialogMode.NEW_FOLDER -> {
+                                        if (dialogParentDir.isNotBlank()) expandedFolders[dialogParentDir] = true
+                                        onCreateFolder(fullRelPath)
+                                    }
+                                    NodeDialogMode.RENAME -> onRenameNode(dialogTargetPath, cleanName)
+                                    else -> Unit
                                 }
                                 dialogMode = NodeDialogMode.NONE
                             },

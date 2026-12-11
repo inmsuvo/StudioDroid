@@ -1,5 +1,6 @@
 package com.studiodroid.ide.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.Commit
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.InstallMobile
@@ -73,7 +75,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -81,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.studiodroid.ide.build.LogSeverity
 import com.studiodroid.ide.build.WorkflowRunStatus
 import com.studiodroid.ide.data.local.entity.DiagnosticEntity
@@ -90,6 +92,7 @@ import com.studiodroid.ide.data.preferences.UserSettings
 import com.studiodroid.ide.editor.SoraEditorView
 import com.studiodroid.ide.git.FileChangeStatus
 import com.studiodroid.ide.git.LocalFileChange
+import com.studiodroid.ide.ui.CursorPosition
 import com.studiodroid.ide.ui.IdeUiState
 import com.studiodroid.ide.ui.components.StudioChoiceChip
 import com.studiodroid.ide.ui.components.StudioIconButton
@@ -102,6 +105,7 @@ import com.studiodroid.ide.ui.navigation.WorkspaceToolTab
 import com.studiodroid.ide.ui.theme.LocalCodeTextStyle
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 private val SymbolBarItems = listOf(
@@ -112,6 +116,7 @@ private val SymbolBarItems = listOf(
 @Composable
 fun WorkspaceScreen(
     uiState: IdeUiState,
+    cursorPositionFlow: StateFlow<CursorPosition>,
     activeProject: ProjectEntity?,
     settings: UserSettings,
     onBackToProjects: () -> Unit,
@@ -146,6 +151,7 @@ fun WorkspaceScreen(
     var editorRef by remember { mutableStateOf<CodeEditor?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showFindBar by rememberSaveable { mutableStateOf(false) }
+    var showReplaceRow by rememberSaveable { mutableStateOf(false) }
     var findQuery by rememberSaveable { mutableStateOf("") }
     var replaceQuery by rememberSaveable { mutableStateOf("") }
     var toolPanelHeightDp by rememberSaveable { mutableFloatStateOf(240f) }
@@ -161,6 +167,23 @@ fun WorkspaceScreen(
     val errorCount = uiState.diagnostics.count { it.severity == "ERROR" }
     val warningCount = uiState.diagnostics.count { it.severity != "ERROR" }
     val latestRun = uiState.workflowRuns.firstOrNull()
+
+    // Hierarchical Back press handling: Find bar -> Bottom tool panel -> Return to Projects (never exits app)
+    BackHandler {
+        when {
+            showFindBar -> {
+                showFindBar = false
+                showReplaceRow = false
+                editorRef?.searcher?.stopSearch()
+            }
+            uiState.isToolPanelExpanded -> {
+                onSetToolPanelExpanded(false)
+            }
+            else -> {
+                onBackToProjects()
+            }
+        }
+    }
 
     LaunchedEffect(uiState.pendingJumpLine, editorRef, activeTab?.relativePath) {
         val jumpLine = uiState.pendingJumpLine
@@ -243,7 +266,6 @@ fun WorkspaceScreen(
                 }
             }
 
-            // Push button
             StudioIconButton(
                 icon = Icons.Rounded.CloudUpload,
                 contentDescription = "Push changes",
@@ -264,7 +286,6 @@ fun WorkspaceScreen(
                 },
             )
 
-            // Build button
             StudioIconButton(
                 icon = Icons.Rounded.PlayArrow,
                 contentDescription = "Build APK on GitHub Actions",
@@ -274,7 +295,6 @@ fun WorkspaceScreen(
                 onClick = onTriggerBuild,
             )
 
-            // Build-status indicator
             BuildStatusIndicator(
                 status = latestRun?.status,
                 onClick = {
@@ -283,7 +303,6 @@ fun WorkspaceScreen(
                 },
             )
 
-            // Overflow menu
             Box {
                 StudioIconButton(
                     icon = Icons.Rounded.MoreVert,
@@ -324,12 +343,15 @@ fun WorkspaceScreen(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text(if (showFindBar) "Hide Find & Replace" else "Find & Replace") },
+                        text = { Text(if (showFindBar) "Close Find" else "Find & Replace") },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         onClick = {
                             showOverflowMenu = false
                             showFindBar = !showFindBar
-                            if (!showFindBar) editorRef?.searcher?.stopSearch()
+                            if (!showFindBar) {
+                                showReplaceRow = false
+                                editorRef?.searcher?.stopSearch()
+                            }
                         },
                     )
                     DropdownMenuItem(
@@ -416,13 +438,13 @@ fun WorkspaceScreen(
             }
         }
 
-        // 3. Optional Find & Replace Bar
+        // 3. Compact Floating Find (with optional Replace toggle)
         if (showFindBar && activeTab != null) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StudioTextField(
@@ -435,7 +457,7 @@ fun WorkspaceScreen(
                                 editorRef?.searcher?.stopSearch()
                             }
                         },
-                        placeholder = "Find in file...",
+                        placeholder = "Find...",
                         leadingIcon = Icons.Rounded.Search,
                         outerMargin = PaddingValues(end = 4.dp),
                         modifier = Modifier.weight(1f),
@@ -451,40 +473,53 @@ fun WorkspaceScreen(
                         onClick = { editorRef?.searcher?.gotoNext() },
                     )
                     StudioIconButton(
+                        icon = Icons.Rounded.FindReplace,
+                        contentDescription = "Toggle replace",
+                        containerColor = if (showReplaceRow) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        onClick = { showReplaceRow = !showReplaceRow },
+                    )
+                    StudioIconButton(
                         icon = Icons.Rounded.Close,
-                        contentDescription = "Close search",
+                        contentDescription = "Close find",
                         onClick = {
                             showFindBar = false
+                            showReplaceRow = false
                             editorRef?.searcher?.stopSearch()
                         },
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StudioTextField(
-                        value = replaceQuery,
-                        onValueChange = { replaceQuery = it },
-                        placeholder = "Replace with...",
-                        outerMargin = PaddingValues(end = 6.dp),
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioPillButton(
-                        text = "Replace",
-                        onClick = { editorRef?.searcher?.replaceCurrentMatch(replaceQuery) },
-                        outerMargin = PaddingValues(end = 4.dp),
-                    )
-                    StudioPillButton(
-                        text = "All",
-                        onClick = { editorRef?.searcher?.replaceAll(replaceQuery) },
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        outerMargin = PaddingValues(0.dp),
-                    )
+                if (showReplaceRow) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StudioTextField(
+                            value = replaceQuery,
+                            onValueChange = { replaceQuery = it },
+                            placeholder = "Replace with...",
+                            outerMargin = PaddingValues(end = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        StudioPillButton(
+                            text = "Replace",
+                            onClick = { editorRef?.searcher?.replaceCurrentMatch(replaceQuery) },
+                            outerMargin = PaddingValues(end = 4.dp),
+                        )
+                        StudioPillButton(
+                            text = "All",
+                            onClick = { editorRef?.searcher?.replaceAll(replaceQuery) },
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            outerMargin = PaddingValues(0.dp),
+                        )
+                    }
                 }
             }
         }
 
-        // 4. FULL-BLEED Edge-to-Edge Sora Editor (zero rounded corners, zero clipping)
+        // 4. FULL-BLEED Edge-to-Edge Sora Editor (zero rounded corners, zero clipping, zero lag)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -506,7 +541,7 @@ fun WorkspaceScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Swipe from the left edge or open the file tree to edit project source files.",
+                        text = "Open the project file tree to view and edit source files.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -643,7 +678,7 @@ fun WorkspaceScreen(
                 )
             }
 
-            StatusBarText("Ln ${uiState.cursorLine}, Col ${uiState.cursorColumn}")
+            CursorStatusText(cursorPositionFlow = cursorPositionFlow)
             StatusBarText(detectLanguageLabel(activeTab?.relativePath))
             StatusBarText("UTF-8")
             StatusBarText("4 spaces")
@@ -687,6 +722,12 @@ fun WorkspaceScreen(
             }
         }
     }
+}
+
+@Composable
+private fun CursorStatusText(cursorPositionFlow: StateFlow<CursorPosition>) {
+    val pos by cursorPositionFlow.collectAsStateWithLifecycle()
+    StatusBarText("Ln ${pos.line}, Col ${pos.column}")
 }
 
 @Composable
@@ -786,7 +827,6 @@ private fun WorkspaceBottomToolPanel(
             .height(panelHeightDp.dp)
             .background(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
-        // Drag-to-resize handle
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -807,7 +847,6 @@ private fun WorkspaceBottomToolPanel(
             )
         }
 
-        // Tool tabs row + collapse button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -840,7 +879,6 @@ private fun WorkspaceBottomToolPanel(
             )
         }
 
-        // Active tab body
         Box(
             modifier = Modifier
                 .weight(1f)

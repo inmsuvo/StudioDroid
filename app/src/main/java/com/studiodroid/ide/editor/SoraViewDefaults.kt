@@ -7,9 +7,9 @@ import com.studiodroid.ide.R
 import io.github.rosemoe.sora.widget.CodeEditor
 
 /**
- * Applies StudioDroid's strict UI and typography defaults to Sora Editor views:
+ * Applies StudioDroid's editor defaults to Sora Editor views:
  * - Native Android View fading edges enabled on both axes.
- * - Bundled JetBrains Mono typeface for code rendering.
+ * - Pinch-to-zoom (isScalable = true), pinned line numbers, bracket matching, and JetBrains Mono.
  */
 object SoraViewDefaults {
     fun apply(
@@ -20,7 +20,7 @@ object SoraViewDefaults {
     ) {
         val fadePx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
-            24f,
+            20f,
             context.resources.displayMetrics,
         ).toInt()
 
@@ -34,8 +34,10 @@ object SoraViewDefaults {
         }
 
         editor.setTextSize(fontSizeSp)
+        editor.isScalable = true
         editor.isWordwrap = wordWrap
         editor.isLineNumberEnabled = true
+        editor.setPinLineNumber(true)
         editor.isHighlightCurrentLine = true
         editor.isHighlightBracketPair = true
         editor.isBlockLineEnabled = true

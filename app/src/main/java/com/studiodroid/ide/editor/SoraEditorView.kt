@@ -18,12 +18,16 @@ import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 
 private class EditorHostTag(
     var filePath: String,
+    var lastFontSizeSp: Float,
+    var lastWordWrap: Boolean,
+    var lastThemeSignature: Long,
     var suppressChangeEvent: Boolean = false,
 )
 
 /**
  * Full-bleed, focusable Sora Editor Composable synchronized with Material 3 tonal colors.
- * Reports cursor line/column via SelectionChangeEvent and enables native View fading edges.
+ * Caches font size, word wrap, and color scheme signature in EditorHostTag so recompositions
+ * never reset pinch-zoom or trigger redundant full-document re-layouts / invalidations.
  */
 @Composable
 fun SoraEditorView(
@@ -38,6 +42,10 @@ fun SoraEditorView(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val themeSignature = (colorScheme.surfaceContainerLowest.toArgb().toLong() shl 32) xor
+        (colorScheme.primary.toArgb().toLong() and 0xFFFFFFFFL) xor
+        (if (isDarkTheme) 1L else 0L)
+
     val latestOnTextChanged by rememberUpdatedState(onTextChanged)
     val latestOnCursorChanged by rememberUpdatedState(onCursorChanged)
     val latestOnEditorReady by rememberUpdatedState(onEditorReady)
@@ -61,7 +69,13 @@ fun SoraEditorView(
                 colorScheme.applyToEditor(this, isDarkTheme)
                 applyLanguageForPath(filePath)
 
-                val hostTag = EditorHostTag(filePath = filePath, suppressChangeEvent = true)
+                val hostTag = EditorHostTag(
+                    filePath = filePath,
+                    lastFontSizeSp = fontSizeSp,
+                    lastWordWrap = wordWrap,
+                    lastThemeSignature = themeSignature,
+                    suppressChangeEvent = true,
+                )
                 tag = hostTag
                 setText(initialText)
                 hostTag.suppressChangeEvent = false
@@ -79,22 +93,50 @@ fun SoraEditorView(
             }
         },
         update = { editor ->
-            editor.setTextSize(fontSizeSp)
-            editor.isWordwrap = wordWrap
-            colorScheme.applyToEditor(editor, isDarkTheme)
-
             val hostTag = editor.tag as? EditorHostTag
-            if (hostTag == null || hostTag.filePath != filePath) {
-                val updatedTag = hostTag ?: EditorHostTag(filePath = filePath)
-                updatedTag.filePath = filePath
-                updatedTag.suppressChangeEvent = true
-                editor.tag = updatedTag
+            if (hostTag == null) {
+                val created = EditorHostTag(
+                    filePath = filePath,
+                    lastFontSizeSp = fontSizeSp,
+                    lastWordWrap = wordWrap,
+                    lastThemeSignature = themeSignature,
+                    suppressChangeEvent = true,
+                )
+                editor.tag = created
+                editor.setTextSize(fontSizeSp)
+                editor.isWordwrap = wordWrap
+                colorScheme.applyToEditor(editor, isDarkTheme)
                 editor.applyLanguageForPath(filePath)
                 editor.setText(initialText)
-                updatedTag.suppressChangeEvent = false
+                created.suppressChangeEvent = false
+                latestOnCursorChanged(1, 1)
+                latestOnEditorReady(editor)
+                return@AndroidView
+            }
+
+            // Only update settings when they actually changed (preserves pinch-zoom & avoids relayout lag)
+            if (hostTag.lastFontSizeSp != fontSizeSp) {
+                hostTag.lastFontSizeSp = fontSizeSp
+                editor.setTextSize(fontSizeSp)
+            }
+            if (hostTag.lastWordWrap != wordWrap) {
+                hostTag.lastWordWrap = wordWrap
+                editor.isWordwrap = wordWrap
+            }
+            if (hostTag.lastThemeSignature != themeSignature) {
+                hostTag.lastThemeSignature = themeSignature
+                colorScheme.applyToEditor(editor, isDarkTheme)
+            }
+
+            // Only reload text when switching to a different file
+            if (hostTag.filePath != filePath) {
+                hostTag.filePath = filePath
+                hostTag.suppressChangeEvent = true
+                editor.applyLanguageForPath(filePath)
+                editor.setText(initialText)
+                hostTag.suppressChangeEvent = false
                 latestOnCursorChanged(1, 1)
             }
-            latestOnEditorReady(editor)
         },
         onRelease = { editor ->
             editor.release()

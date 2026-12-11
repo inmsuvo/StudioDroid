@@ -1,5 +1,6 @@
 package com.studiodroid.ide.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,10 +37,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.studiodroid.ide.ui.components.StudioPillButton
 import com.studiodroid.ide.ui.components.StudioTonalBox
@@ -64,12 +63,14 @@ fun StudioDroidRoot(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val projects by viewModel.projects.collectAsStateWithLifecycle()
 
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val isWorkspace = backStackEntry?.destination?.hasRoute<StudioRoute.Workspace>() == true
-
     val activeProject = projects.firstOrNull { it.id == settings.activeProjectId }
     var showSignInSheet by rememberSaveable { mutableStateOf(false) }
     var showPushFirstDialog by rememberSaveable { mutableStateOf(false) }
+
+    // Back press always closes the open file tree drawer first
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
 
     val openWorkspace: () -> Unit = {
         navController.navigate(StudioRoute.Workspace) {
@@ -170,9 +171,10 @@ fun StudioDroidRoot(
         }
     }
 
+    // gesturesEnabled = drawerState.isOpen prevents the drawer from stealing Sora Editor scroll/zoom/selection touches
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = isWorkspace && activeProject != null,
+        gesturesEnabled = drawerState.isOpen,
         drawerContent = {
             WorkspaceFileTreeDrawer(
                 project = activeProject,
@@ -242,6 +244,7 @@ fun StudioDroidRoot(
                 composable<StudioRoute.Workspace> {
                     WorkspaceScreen(
                         uiState = uiState,
+                        cursorPositionFlow = viewModel.cursorPosition,
                         activeProject = activeProject,
                         settings = settings,
                         onBackToProjects = closeProjectAndReturnToWelcome,
