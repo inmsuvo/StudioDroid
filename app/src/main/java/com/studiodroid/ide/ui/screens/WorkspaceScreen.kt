@@ -316,7 +316,7 @@ fun WorkspaceScreen(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     tonalElevation = 0.dp,
                     shadowElevation = 0.dp,
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.medium,
                 ) {
                     DropdownMenuItem(
                         text = { Text("Save File") },

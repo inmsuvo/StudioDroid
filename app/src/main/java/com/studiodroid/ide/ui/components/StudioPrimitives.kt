@@ -58,7 +58,7 @@ fun StudioTonalBox(
     Box(
         modifier = modifier
             .padding(outerMargin)
-            .clip(MaterialTheme.shapes.large)
+            .clip(MaterialTheme.shapes.medium)
             .background(containerColor)
             .padding(innerPadding),
         contentAlignment = contentAlignment,
@@ -167,7 +167,7 @@ fun StudioPillButton(
             .background(animatedBg)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .defaultMinSize(minHeight = 44.dp)
-            .padding(horizontal = 24.dp, vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
